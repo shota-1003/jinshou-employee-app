@@ -298,6 +298,79 @@
         elToast.hidden = true;
         root.append(elHeader, elWeekNav, elOffline, elBody, elToast);
 
+        // -----------------------------------------------------------
+        // PCの左右(月カレンダー/選択日の一覧)の幅(2026-12-04 Shota要望)。
+        // 縦長の画面や狭いウィンドウでは、片方が小さくて文字が読めない。使う人が
+        // 「左を大きく/右を大きく」を選べるようにし、境目のドラッグで細かく動かせる。
+        // 値は「左の割合(%)」だけを端末に覚えておく(再描画しても、開き直しても保つ)。
+        // -----------------------------------------------------------
+        const SPLIT_KEY = 'ac_wide_split_left_v1';
+        const SPLIT_DEFAULT = 54;
+        const SPLIT_MIN = 22;
+        const SPLIT_MAX = 78;
+        let wideSplit = SPLIT_DEFAULT;
+        try {
+            const saved = Number(store.getItem(SPLIT_KEY));
+            if (Number.isFinite(saved) && saved >= SPLIT_MIN && saved <= SPLIT_MAX) wideSplit = saved;
+        } catch (_) { /* 読めなければ既定の幅 */ }
+        function applySplit() {
+            const l = Math.round(wideSplit * 10) / 10;
+            root.style.setProperty('--ac-cols', `minmax(0, ${l}fr) 14px minmax(0, ${Math.round((100 - l) * 10) / 10}fr)`);
+        }
+        function setSplit(v, persist) {
+            wideSplit = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, v));
+            applySplit();
+            if (persist) { try { store.setItem(SPLIT_KEY, String(wideSplit)); } catch (_) { /* 保存できなくても動かす */ } }
+        }
+        applySplit();
+        // ポータルが広い画面で html を拡大しているときの拡大率(通常は1)。CSS の高さ・幅の計算に使う。
+        function zoomFactor() {
+            const z = parseFloat(getComputedStyle(document.documentElement).zoom);
+            return Number.isFinite(z) && z > 0 ? z : 1;
+        }
+        function syncZoom() {
+            const z = zoomFactor();
+            if (root.style.getPropertyValue('--ac-zoom') !== String(z)) root.style.setProperty('--ac-zoom', String(z));
+            return z;
+        }
+        syncZoom();
+        // 左右の境目。ドラッグで幅を変え、ダブルクリックで元の幅に戻す。
+        function makeSplitter() {
+            const h = el('div', 'ac-splitter');
+            h.title = 'ドラッグで左右の幅を変えられます(ダブルクリックで元に戻す)';
+            h.setAttribute('role', 'separator');
+            h.setAttribute('aria-orientation', 'vertical');
+            h.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                h.setPointerCapture(ev.pointerId);
+                h.classList.add('ac-dragging');
+                const cs = getComputedStyle(elBody);
+                const rect = elBody.getBoundingClientRect();
+                // マウス位置・要素の位置は拡大後の見た目の px、余白や境目の幅は CSS の px。拡大率でそろえる。
+                const z = zoomFactor();
+                const padL = (parseFloat(cs.paddingLeft) || 0) * z;
+                const padR = (parseFloat(cs.paddingRight) || 0) * z;
+                const inner = rect.width - padL - padR - 14 * z;   // 14 = 境目の幅
+                const move = (e) => {
+                    if (inner <= 0) return;
+                    setSplit(((e.clientX - rect.left - padL - 7 * z) / inner) * 100, false);
+                };
+                const up = () => {
+                    h.classList.remove('ac-dragging');
+                    h.removeEventListener('pointermove', move);
+                    h.removeEventListener('pointerup', up);
+                    h.removeEventListener('pointercancel', up);
+                    setSplit(wideSplit, true);
+                    renderHeader();
+                };
+                h.addEventListener('pointermove', move);
+                h.addEventListener('pointerup', up);
+                h.addEventListener('pointercancel', up);
+            });
+            h.addEventListener('dblclick', () => { setSplit(SPLIT_DEFAULT, true); renderHeader(); });
+            return h;
+        }
+
         let toastTimer = null;
         function toast(msg) {
             elToast.textContent = msg;
@@ -330,6 +403,21 @@
                 btn('日付', openJumpSheet),
                 // 月の延べ人工。画面を数字だらけにしないよう、押したときだけシートで出す。
                 btn('月集計', openMonthTotalSheet),
+            );
+            if (isWide()) {
+                // PCだけ: 左右どちらを大きく見るかを選ぶ(現在の幅に近いものが点灯する)。
+                const seg = el('div', 'ac-seg');
+                const presets = [['左を大きく', 70], ['ふつう', SPLIT_DEFAULT], ['右を大きく', 30]];
+                const nearest = presets.reduce((a, b) => (Math.abs(b[1] - wideSplit) < Math.abs(a[1] - wideSplit) ? b : a));
+                for (const [label, v] of presets) {
+                    const b = btn(label, () => { setSplit(v, true); renderHeader(); }, 'ac-segbtn' + (v === nearest[1] ? ' ac-on' : ''));
+                    b.title = v === SPLIT_DEFAULT ? '左右の幅を標準に戻します'
+                        : (v > SPLIT_DEFAULT ? '月カレンダー(左)を広げ、一覧(右)を狭めます' : '選択日の一覧(右)を広げ、月カレンダー(左)を狭めます');
+                    seg.append(b);
+                }
+                elHeader.append(seg);
+            }
+            elHeader.append(
                 el('div', 'ac-spacer'),
                 btn('🔍', openSearchSheet, 'ac-icon'),
                 btn('☰', openMenuSheet, 'ac-icon'),
@@ -420,7 +508,7 @@
         // 引き算で決めるのをやめ、「曜日+日付 / 予定5件 / +N」が入る高さを基準にする。
         // 上部が画面を占領しないよう、画面の35%を上限にする。
         function weekStripHeight() {
-            const vh = window.innerHeight || 700;
+            const vh = (window.innerHeight || 700) / zoomFactor();
             const want = WEEK_DAYNUM_H + (WEEK_CHIP_ROW * WEEK_CHIPS_TARGET) + WEEK_MORE_H + 4;
             return Math.max(72, Math.min(want, Math.floor(vh * 0.35)));
         }
@@ -880,7 +968,7 @@
                 ? Math.round(elWeekNav.getBoundingClientRect().height) : 0;
             const h = (colEl && colEl.clientHeight)
                 || (elBody.clientHeight ? elBody.clientHeight + stripH : 0)
-                || window.innerHeight || 800;
+                || (window.innerHeight ? window.innerHeight / zoomFactor() : 0) || 800;
             const available = Math.max(240, h - (gridTop || 0));
             const cell = Math.max(wide ? 96 : 72, Math.min(wide ? 220 : 170, Math.floor(available / weeks)));
             const chips = Math.max(3, Math.floor((cell - num) / row));
@@ -5418,9 +5506,10 @@
         // 上部へ伝えないよう、実際に変わったときだけ書き換える(2026-09-04)。
         let lastHeights = '';
         function syncHeaderHeight() {
-            const h = Math.round(elHeader.getBoundingClientRect().height);
+            const z = zoomFactor();
+            const h = Math.round(elHeader.getBoundingClientRect().height / z);
             const d = elWeekNav.style.display === 'none'
-                ? 0 : Math.round(elWeekNav.getBoundingClientRect().height);
+                ? 0 : Math.round(elWeekNav.getBoundingClientRect().height / z);
             const key = h + '/' + d;
             if (key === lastHeights) return;
             lastHeights = key;
@@ -5456,11 +5545,17 @@
         }
 
         function syncHostOffset() {
-            const top = Math.max(0, Math.round(root.getBoundingClientRect().top));
+            // ポータルは広い画面で html 全体を拡大する(style.css の zoom: 1.15〜2)。その拡大の中では
+            // 画面の高さ(vh/innerHeight)と要素の位置(getBoundingClientRect)は「見た目の px」で、
+            // CSS の px とは拡大率ぶんずれる。ずれたまま高さを決めると、カレンダーが拡大率の倍だけ
+            // 画面より高くなり、下が切れてスクロールもできなかった(2026-12-04 Shota指摘「下の月が見えない」)。
+            // 測った値を拡大率で割って、CSS の px にそろえる。
+            const z = syncZoom();
+            const top = Math.max(0, Math.round(root.getBoundingClientRect().top / z));
             const cur = parseInt(root.style.getPropertyValue('--ac-host-offset') || '0', 10) || 0;
             // 自分自身の高さを変えると rect.top も動きうるので、実際に変わったときだけ書く
             if (Math.abs(top - cur) >= 1) root.style.setProperty('--ac-host-offset', `${top}px`);
-            const bottom = hostBottomInset();
+            const bottom = Math.round(hostBottomInset() / z);
             const curB = parseInt(root.style.getPropertyValue('--ac-host-bottom') || '0', 10) || 0;
             if (Math.abs(bottom - curB) >= 1) root.style.setProperty('--ac-host-bottom', `${bottom}px`);
         }
@@ -5517,6 +5612,7 @@
                 renderMine(elBody);
             } else if (isWide()) {
                 renderMonth(elBody);
+                elBody.append(makeSplitter());
                 renderDay(elBody);
                 reflowMonthIfNeeded();
             } else if (state.mobileMode === 'month') {

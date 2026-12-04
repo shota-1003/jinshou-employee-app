@@ -49,8 +49,10 @@
   /* --ac-host-bottom は、画面の下に固定で乗っているもの(社員ポータルの下タブ等)の高さ。
      上だけ引くと、月表示の最後の週がその下タブに隠れる(2026-09-06 実機指摘)。
      載せる側が決め打ちで指定するのではなく、カレンダー自身が実測して入れる。 */
-  height: calc(100vh - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
-  height: calc(100dvh - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
+  /* --ac-zoom は、ポータルが広い画面で html 全体を拡大している倍率(通常 1)。vh/dvh は拡大前の
+     画面の高さなので、そのまま使うと拡大率の倍だけ画面より高くなり、下が切れる(2026-12-04)。 */
+  height: calc((100vh / var(--ac-zoom, 1)) - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
+  height: calc((100dvh / var(--ac-zoom, 1)) - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
   overflow: hidden;
 }
 .ac-header, .ac-weeknav, .ac-offline { flex: 0 0 auto; }
@@ -427,10 +429,10 @@
 .ac-sheet[hidden] { display: none; }
 .ac-sheetbody {
   background: #fff; width: 100%; max-width: 720px;
-  max-height: 92vh;
+  max-height: calc(92vh / var(--ac-zoom, 1));
   /* iOSでキーボードが出ると vh は変わらないが dvh は縮む。
      dvhを使うことで、入力中でも決定ボタンが画面内に残る。 */
-  max-height: 92dvh;
+  max-height: calc(92dvh / var(--ac-zoom, 1));
   border-radius: 10px 10px 0 0; display: flex; flex-direction: column; overflow: hidden;
 }
 .ac-sheethead {
@@ -845,7 +847,7 @@
    最初から画面の高さいっぱいで開く。内容でシート高が決まる作りだと、実機では
    2〜3行しか見えず「役割別/人別/外注別/現場別」を切り替えて比べられない。
    ヘッダー(タイトル・✕)と足元の合計は固定し、一覧だけをスクロールさせる。 */
-.ac-sheetbody.ac-tall { height: 88vh; height: 88dvh; }
+.ac-sheetbody.ac-tall { height: calc(88vh / var(--ac-zoom, 1)); height: calc(88dvh / var(--ac-zoom, 1)); }
 .ac-sheetbody.ac-tall .ac-sheetscroll { flex: 1 1 auto; min-height: 0; }
 /* シート内の一覧は既定で168px(約3行)に抑えているが、上のシートでは全部使う。 */
 .ac-list.ac-listfull { max-height: none; overflow-y: visible; }
@@ -940,8 +942,15 @@
   /* 2026-09-29 Shota実機指摘: 右の日別パネルが狭くて見づらい。月グリッドは
      日付+色帯だけで文字量が少なく、右側の現場カード(役割・確認状況・氏名まで
      文字で出す)ほど幅を必要としないため、右側の比率を増やす。 */
-  grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
-  gap: 14px;
+  /* 左右の幅は JS が --ac-cols に入れる(「左を大きく/右を大きく」ボタンと境目のドラッグ、
+     2026-12-04)。真ん中の14pxは、ドラッグで幅を変える境目。 */
+  grid-template-columns: var(--ac-cols, minmax(0, 54fr) 14px minmax(0, 46fr));
+  /* 【重要】行の高さをこの領域の高さで止める(2026-12-04 Shota指摘「スクロールができないから
+     下の月が見えない」)。これが無いと行が「中身の高さ」まで伸び、月カレンダーが画面より
+     高くなっても、はみ出した分が切り取られて各列の中でスクロールできなかった。
+     月の行の高さも「月カレンダーの列の高さ」から計算するので、行がさらに伸びる悪循環にもなっていた。 */
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
   padding: 14px;
   /* 2026-10-26 Shota指摘「おい治ってないわ」: 1760pxで止めていたせいで、広いモニターでは
      右側にまだ使っていない余白が残っていた。「もっと右を広げてほしい」という要望を
@@ -958,6 +967,23 @@
   border: 1px solid var(--ac-line); border-radius: 8px; background: #fff;
 }
 .ac-root[data-layout="wide"] .ac-day { padding-bottom: 12px; }
+
+/* 左右の境目(PCのみ): つかんで動かせる。細い線の握りを真ん中に出す。 */
+.ac-splitter {
+  position: relative; cursor: col-resize; touch-action: none; user-select: none;
+  min-height: 0;
+}
+.ac-splitter::after {
+  content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 56px;
+  transform: translate(-50%, -50%); border-radius: 3px; background: var(--ac-line-strong);
+}
+.ac-splitter:hover::after, .ac-splitter.ac-dragging::after { background: var(--ac-accent); }
+.ac-splitter.ac-dragging { background: rgba(18, 33, 63, .06); }
+
+/* ヘッダーの「左を大きく/ふつう/右を大きく」(PCのみ) */
+.ac-seg { display: flex; gap: 2px; margin-left: 10px; }
+.ac-hbtn.ac-segbtn { font-size: 13px; padding: 7px 10px; }
+.ac-hbtn.ac-segbtn.ac-on { background: #f2c022; color: #12213f; }
 /* 曜日行はカラムの中で吸着させる。 */
 .ac-root[data-layout="wide"] .ac-dow div { font-size: 15px; padding: 5px 0; }
 
@@ -994,9 +1020,9 @@
 .ac-root[data-layout="wide"] .ac-sheet { align-items: center; }
 .ac-root[data-layout="wide"] .ac-sheetbody {
   max-width: 1040px; width: calc(100% - 80px);
-  border-radius: 12px; max-height: 85vh;
+  border-radius: 12px; max-height: calc(85vh / var(--ac-zoom, 1));
 }
-.ac-root[data-layout="wide"] .ac-sheetbody.ac-tall { height: 82vh; }
+.ac-root[data-layout="wide"] .ac-sheetbody.ac-tall { height: calc(82vh / var(--ac-zoom, 1)); }
 .ac-root[data-layout="wide"] .ac-sheethead h3 { font-size: 17px; }
 .ac-root[data-layout="wide"] .ac-tab { font-size: 15px; padding: 10px 4px; }
 
@@ -1116,7 +1142,7 @@
 
 /* PCは月集計をほぼ全画面にして、月次表をできるだけ大きく見せる。 */
 .ac-root[data-layout="wide"] .ac-sheetbody.ac-full {
-  max-width: none; width: 96vw; height: 92vh; max-height: 92vh;
+  max-width: none; width: calc(96vw / var(--ac-zoom, 1)); height: calc(92vh / var(--ac-zoom, 1)); max-height: calc(92vh / var(--ac-zoom, 1));
 }
 /* 余った横幅は名前列へ回し、表を画面幅いっぱいに広げる。 */
 .ac-root[data-layout="wide"] .ac-mxtable { font-size: 14px; width: 100%; }

@@ -4235,6 +4235,12 @@ async function doSubmitMeeting() {
     showError('meeting-error', '参加社員を1人以上選択してください。');
     return;
   }
+  // 2026-12-16 Shota指示: 自社の社員同士で食事に行くのは会議申請で出す。誰と・どこの店に行くかが無いと出せない
+  // (参加社員は上で必須。食事ありのときは店名を必須にする。会議室だけの会議は場所を空でもよい)。
+  if (hasMeal && !place) {
+    showError('meeting-error', '食事ありの場合は、行く店の名前を「場所」に入力してください。');
+    return;
+  }
 
   const btn = document.getElementById('meeting-submit');
   btn.disabled = true;
